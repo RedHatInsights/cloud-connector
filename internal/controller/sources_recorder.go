@@ -49,7 +49,7 @@ func newSourcesRecorderImpl(cfg *config.Config) (*SourcesRecorderImpl, error) {
 	}
 
 	var tokens tokenProvider
-	if cfg.SourcesAuthenticated {
+	if cfg.SourcesRequiresServiceAuth {
 		tokens, err = newClientCredentialsTokenProvider(cfg.KesselAuthClientID, cfg.KesselAuthClientSecret, cfg.KesselAuthTokenURL)
 		if err != nil {
 			return nil, fmt.Errorf("sources: %w", err)

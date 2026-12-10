@@ -194,7 +194,7 @@ type Config struct {
 	SourcesRecorderImpl                      string
 	SourcesBaseUrl                           string
 	SourcesHttpClientTimeout                 time.Duration
-	SourcesAuthenticated                     bool
+	SourcesRequiresServiceAuth               bool
 	SourcesCACertPath                        string
 	KesselAuthClientID                       string
 	KesselAuthClientSecret                   string
@@ -300,7 +300,7 @@ func (c Config) String() string {
 	fmt.Fprintf(&b, "%s: %s\n", SOURCES_RECORDER_IMPL, c.SourcesRecorderImpl)
 	fmt.Fprintf(&b, "%s: %s\n", SOURCES_BASE_URL, c.SourcesBaseUrl)
 	fmt.Fprintf(&b, "%s: %s\n", SOURCES_HTTP_CLIENT_TIMEOUT, c.SourcesHttpClientTimeout)
-	fmt.Fprintf(&b, "Sources_Authenticated: %t\n", c.SourcesAuthenticated)
+	fmt.Fprintf(&b, "Sources_Requires_Service_Auth: %t\n", c.SourcesRequiresServiceAuth)
 	fmt.Fprintf(&b, "Sources_CA_Cert_Path: %s\n", c.SourcesCACertPath)
 	fmt.Fprintf(&b, "Kessel_Auth_Configured: %t\n", c.kesselAuthConfigured())
 	fmt.Fprintf(&b, "%s: %d\n", JWT_TOKEN_EXPIRY, c.JwtTokenExpiry)
@@ -659,14 +659,22 @@ func GetConfig() *Config {
 		}
 
 		if endpoint, found := clowder.GetV2DependencyEndpoint("sources-api", "svc"); found && endpoint.Uri != "" {
+			parsed, err := url.Parse(endpoint.Uri)
+			if err != nil {
+				panic(fmt.Sprintf("Clowder v2 sources-api/svc endpoint %q could not be parsed: %v", endpoint.Uri, err))
+			}
+
+			host := parsed.Hostname()
+			inCluster := strings.HasSuffix(host, ".svc") || strings.HasSuffix(host, ".svc.cluster.local")
+
 			config.SourcesBaseUrl = endpoint.Uri
 			if endpoint.CaCertificate != nil {
 				config.SourcesCACertPath = *endpoint.CaCertificate
 			}
-			config.SourcesAuthenticated = sourcesEndpointRequiresServiceAuth(endpoint.Uri, endpoint.Authenticated)
-			fmt.Printf("Using Clowder v2 sources endpoint %s (authenticated=%t)\n", config.SourcesBaseUrl, config.SourcesAuthenticated)
+			config.SourcesRequiresServiceAuth = endpoint.Authenticated && !inCluster
+			fmt.Printf("Using Clowder v2 sources endpoint %s (requiresServiceAuth=%t)\n", config.SourcesBaseUrl, config.SourcesRequiresServiceAuth)
 		} else {
-			fmt.Println("WARNING: Clowder v2 dependency endpoint for sources-api/svc was not found; using Sources_Base_Url")
+			fmt.Printf("WARNING: Clowder did not provide a v2 sources-api/svc endpoint; Sources calls stay on the in-cluster URL %s\n", config.SourcesBaseUrl)
 		}
 	}
 
@@ -675,27 +683,6 @@ func GetConfig() *Config {
 
 func buildUrlBasePath(pathPrefix string, appName string) string {
 	return fmt.Sprintf("/%s/%s", pathPrefix, appName)
-}
-
-// sourcesEndpointRequiresServiceAuth reports whether the Sources call needs the
-// service credential. In-cluster service DNS stays unauthenticated even when
-// Clowder sets the flag.
-func sourcesEndpointRequiresServiceAuth(rawURI string, authenticated bool) bool {
-	if !authenticated {
-		return false
-	}
-
-	parsed, err := url.Parse(rawURI)
-	if err != nil {
-		return true
-	}
-
-	host := parsed.Hostname()
-	if strings.HasSuffix(host, ".svc") || strings.HasSuffix(host, ".svc.cluster.local") {
-		return false
-	}
-
-	return true
 }
 
 func (c *Config) kesselAuthConfigured() bool {

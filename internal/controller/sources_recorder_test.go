@@ -154,7 +154,7 @@ func TestClientCredentialsTokenProviderRejectsIncompleteConfig(t *testing.T) {
 }
 
 func TestNewSourcesRecorderRequiresCredentialsWhenAuthenticated(t *testing.T) {
-	_, err := NewSourcesRecorder("sources", &config.Config{SourcesAuthenticated: true})
+	_, err := NewSourcesRecorder("sources", &config.Config{SourcesRequiresServiceAuth: true})
 	if err == nil {
 		t.Fatal("expected authenticated sources without credentials to fail")
 	}
