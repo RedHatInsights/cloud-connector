@@ -26,10 +26,12 @@ func (s staticToken) Token(context.Context) (string, error) {
 	return string(s), nil
 }
 
+var errTokenUnavailable = errors.New("token unavailable")
+
 type errToken struct{}
 
 func (errToken) Token(context.Context) (string, error) {
-	return "", errors.New("token unavailable")
+	return "", errTokenUnavailable
 }
 
 func TestSourcesRequestSendsIdentityHeader(t *testing.T) {
@@ -94,15 +96,25 @@ func TestSourcesRequestAddsBearerToken(t *testing.T) {
 }
 
 func TestSourcesRequestReturnsTokenError(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+
 	recorder := &SourcesRecorderImpl{
 		config:     &config.Config{SourcesHttpClientTimeout: time.Second},
-		httpClient: &http.Client{},
+		httpClient: server.Client(),
 		tokens:     errToken{},
 	}
 
-	_, err := recorder.do(context.Background(), domain.Identity("host-identity"), "req-1", http.MethodGet, "http://sources.example", nil)
-	if err == nil {
-		t.Fatal("expected a token error")
+	_, err := recorder.do(context.Background(), domain.Identity("host-identity"), "req-1", http.MethodGet, server.URL, nil)
+	if !errors.Is(err, errTokenUnavailable) {
+		t.Fatalf("error = %v", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("sources endpoint calls = %d", calls.Load())
 	}
 }
 

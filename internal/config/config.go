@@ -663,6 +663,9 @@ func GetConfig() *Config {
 			if err != nil {
 				panic(fmt.Sprintf("Clowder v2 sources-api/svc endpoint %q could not be parsed: %v", endpoint.Uri, err))
 			}
+			if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+				panic(fmt.Sprintf("Clowder v2 sources-api/svc endpoint %q is not an absolute http(s) URL", endpoint.Uri))
+			}
 
 			host := parsed.Hostname()
 			inCluster := strings.HasSuffix(host, ".svc") || strings.HasSuffix(host, ".svc.cluster.local")
