@@ -3,13 +3,15 @@ package controller
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"time"
+	"os"
 
 	"github.com/RedHatInsights/cloud-connector/internal/config"
 	"github.com/RedHatInsights/cloud-connector/internal/domain"
@@ -26,7 +28,7 @@ type SourcesRecorder interface {
 func NewSourcesRecorder(impl string, cfg *config.Config) (SourcesRecorder, error) {
 	switch impl {
 	case "sources":
-		return &SourcesRecorderImpl{config: cfg}, nil
+		return newSourcesRecorderImpl(cfg)
 	case "fake":
 		return &FakeSourcesRecorder{}, nil
 	default:
@@ -35,7 +37,30 @@ func NewSourcesRecorder(impl string, cfg *config.Config) (SourcesRecorder, error
 }
 
 type SourcesRecorderImpl struct {
-	config *config.Config
+	config     *config.Config
+	httpClient *http.Client
+	tokens     tokenProvider
+}
+
+func newSourcesRecorderImpl(cfg *config.Config) (*SourcesRecorderImpl, error) {
+	httpClient, err := newSourcesHTTPClient(cfg.SourcesCACertPath)
+	if err != nil {
+		return nil, err
+	}
+
+	var tokens tokenProvider
+	if cfg.SourcesRequiresServiceAuth {
+		tokens, err = newClientCredentialsTokenProvider(cfg.KesselAuthClientID, cfg.KesselAuthClientSecret, cfg.KesselAuthTokenURL)
+		if err != nil {
+			return nil, fmt.Errorf("sources: %w", err)
+		}
+	}
+
+	return &SourcesRecorderImpl{
+		config:     cfg,
+		httpClient: httpClient,
+		tokens:     tokens,
+	}, nil
 }
 
 type sourceEntry struct {
@@ -119,14 +144,13 @@ func (sri *SourcesRecorderImpl) createSourcesEntry(logger *logrus.Entry, identit
 
 	logger.Debug("Sources url:", url)
 
-	resp, err := makeHttpRequest(
+	resp, err := sri.do(
 		context.TODO(),
 		identity,
 		requestID.String(),
 		http.MethodPost,
 		url,
 		bytes.NewBuffer(jsonBytes),
-		sri.config.SourcesHttpClientTimeout,
 	)
 
 	if err != nil {
@@ -169,14 +193,13 @@ func (sri *SourcesRecorderImpl) checkForExistingSourcesEntry(logger *logrus.Entr
 
 	logger.Debug("Sources url:", url)
 
-	resp, err := makeHttpRequest(
+	resp, err := sri.do(
 		context.TODO(),
 		identity,
 		requestID.String(),
 		http.MethodGet,
 		url,
 		nil,
-		sri.config.SourcesHttpClientTimeout,
 	)
 
 	if err != nil {
@@ -200,25 +223,57 @@ func (sri *SourcesRecorderImpl) checkForExistingSourcesEntry(logger *logrus.Entr
 	return len(getSourcesResponse.Data) > 0, nil
 }
 
-func makeHttpRequest(ctx context.Context, identity domain.Identity, requestID, method, url string, body io.Reader, timeout time.Duration) (*http.Response, error) {
-
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+func (sri *SourcesRecorderImpl) do(ctx context.Context, identity domain.Identity, requestID, method, rawURL string, body io.Reader) (*http.Response, error) {
+	ctx, cancel := context.WithTimeout(ctx, sri.config.SourcesHttpClientTimeout)
 	defer cancel()
 
-	req, err := http.NewRequest(method, url, body)
+	req, err := http.NewRequest(method, rawURL, body)
 	if err != nil {
 		return nil, err
 	}
 
 	req.Header.Set("x-rh-identity", string(identity))
-
 	req.Header.Set("Content-Type", "application/json")
-
 	req.Header.Set("x-rh-insights-request-id", requestID)
 
-	resp, err := http.DefaultClient.Do(req.WithContext(ctx))
+	if sri.tokens != nil {
+		token, err := sri.tokens.Token(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 
-	return resp, err
+	return sri.httpClient.Do(req.WithContext(ctx))
+}
+
+func newSourcesHTTPClient(caPath string) (*http.Client, error) {
+	if caPath == "" {
+		return &http.Client{}, nil
+	}
+
+	pemBytes, err := os.ReadFile(caPath)
+	if err != nil {
+		return nil, fmt.Errorf("read sources CA certificate: %w", err)
+	}
+
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemBytes) {
+		return nil, fmt.Errorf("parse sources CA certificate %s", caPath)
+	}
+
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("unexpected default HTTP transport")
+	}
+
+	transport := base.Clone()
+	transport.TLSClientConfig = &tls.Config{
+		RootCAs:    pool,
+		MinVersion: tls.VersionTLS12,
+	}
+
+	return &http.Client{Transport: transport}, nil
 }
 
 type FakeSourcesRecorder struct {

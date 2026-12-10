@@ -14,6 +14,7 @@ objects:
     optionalDependencies:
       - ingress
       - playbook-dispatcher
+      - sources-api
     testing:
       iqePlugin: cloud-connector
     inMemoryDb: false
@@ -419,6 +420,20 @@ objects:
           value: ${{SOURCES_RECORDER_IMPL}}
         - name: CLOUD_CONNECTOR_SOURCES_BASE_URL
           value: ${{SOURCES_BASE_URL}}
+        - name: CLOUD_CONNECTOR_KESSEL_AUTH_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              key: client-id
+              name: kessel-auth-secret
+              optional: true
+        - name: CLOUD_CONNECTOR_KESSEL_AUTH_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              key: client-secret
+              name: kessel-auth-secret
+              optional: true
+        - name: CLOUD_CONNECTOR_KESSEL_AUTH_TOKEN_URL
+          value: ${{KESSEL_AUTH_OIDC_ISSUER}}/protocol/openid-connect/token
 
         - name: CLOUD_CONNECTOR_INVALID_HANDSHAKE_RECONNECT_DELAY
           value: ${INVALID_HANDSHAKE_RECONNECT_DELAY}
@@ -812,6 +827,9 @@ parameters:
 - name: SOURCES_BASE_URL
   value: "fake"
   required: true
+
+- name: KESSEL_AUTH_OIDC_ISSUER
+  value: ""
 
 - name: API_SERVER_CONNECTION_LOOKUP_IMPL
   value: "relaxed"

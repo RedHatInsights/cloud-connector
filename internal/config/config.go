@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -79,6 +80,9 @@ const (
 	SOURCES_RECORDER_IMPL                          = "Sources_Recorder_Impl"
 	SOURCES_BASE_URL                               = "Sources_Base_Url"
 	SOURCES_HTTP_CLIENT_TIMEOUT                    = "Sources_HTTP_Client_Timeout"
+	KESSEL_AUTH_CLIENT_ID                          = "Kessel_Auth_Client_Id"
+	KESSEL_AUTH_CLIENT_SECRET                      = "Kessel_Auth_Client_Secret"
+	KESSEL_AUTH_TOKEN_URL                          = "Kessel_Auth_Token_Url"
 	JWT_TOKEN_EXPIRY                               = "JWT_Token_Expiry_Minutes"
 	JWT_PRIVATE_KEY_FILE                           = "JWT_Private_Key_File"
 	JWT_PUBLIC_KEY_FILE                            = "JWT_Public_Key_File"
@@ -190,6 +194,11 @@ type Config struct {
 	SourcesRecorderImpl                      string
 	SourcesBaseUrl                           string
 	SourcesHttpClientTimeout                 time.Duration
+	SourcesRequiresServiceAuth               bool
+	SourcesCACertPath                        string
+	KesselAuthClientID                       string
+	KesselAuthClientSecret                   string
+	KesselAuthTokenURL                       string
 	JwtTokenExpiry                           int
 	JwtPrivateKeyFile                        string
 	JwtPublicKeyFile                         string
@@ -291,6 +300,9 @@ func (c Config) String() string {
 	fmt.Fprintf(&b, "%s: %s\n", SOURCES_RECORDER_IMPL, c.SourcesRecorderImpl)
 	fmt.Fprintf(&b, "%s: %s\n", SOURCES_BASE_URL, c.SourcesBaseUrl)
 	fmt.Fprintf(&b, "%s: %s\n", SOURCES_HTTP_CLIENT_TIMEOUT, c.SourcesHttpClientTimeout)
+	fmt.Fprintf(&b, "Sources_Requires_Service_Auth: %t\n", c.SourcesRequiresServiceAuth)
+	fmt.Fprintf(&b, "Sources_CA_Cert_Path: %s\n", c.SourcesCACertPath)
+	fmt.Fprintf(&b, "Kessel_Auth_Configured: %t\n", c.kesselAuthConfigured())
 	fmt.Fprintf(&b, "%s: %d\n", JWT_TOKEN_EXPIRY, c.JwtTokenExpiry)
 	fmt.Fprintf(&b, "%s: %s\n", JWT_PRIVATE_KEY_FILE, c.JwtPrivateKeyFile)
 	fmt.Fprintf(&b, "%s: %s\n", JWT_PUBLIC_KEY_FILE, c.JwtPublicKeyFile)
@@ -382,6 +394,9 @@ func GetConfig() *Config {
 	options.SetDefault(SOURCES_RECORDER_IMPL, "fake")
 	options.SetDefault(SOURCES_BASE_URL, "http://sources-api.sources-ci.svc.cluster.local:8080")
 	options.SetDefault(SOURCES_HTTP_CLIENT_TIMEOUT, 5)
+	options.SetDefault(KESSEL_AUTH_CLIENT_ID, "")
+	options.SetDefault(KESSEL_AUTH_CLIENT_SECRET, "")
+	options.SetDefault(KESSEL_AUTH_TOKEN_URL, "")
 	options.SetDefault(JWT_TOKEN_EXPIRY, 1)
 	options.SetDefault(JWT_PRIVATE_KEY_FILE, "/etc/jwt/mqtt-private-key.rsa")
 	options.SetDefault(JWT_PUBLIC_KEY_FILE, "/etc/jwt/mqtt-public-key.rsa")
@@ -493,6 +508,9 @@ func GetConfig() *Config {
 		SourcesRecorderImpl:                      options.GetString(SOURCES_RECORDER_IMPL),
 		SourcesBaseUrl:                           options.GetString(SOURCES_BASE_URL),
 		SourcesHttpClientTimeout:                 options.GetDuration(SOURCES_HTTP_CLIENT_TIMEOUT) * time.Second,
+		KesselAuthClientID:                       options.GetString(KESSEL_AUTH_CLIENT_ID),
+		KesselAuthClientSecret:                   options.GetString(KESSEL_AUTH_CLIENT_SECRET),
+		KesselAuthTokenURL:                       options.GetString(KESSEL_AUTH_TOKEN_URL),
 		JwtTokenExpiry:                           options.GetInt(JWT_TOKEN_EXPIRY),
 		JwtPrivateKeyFile:                        options.GetString(JWT_PRIVATE_KEY_FILE),
 		JwtPublicKeyFile:                         options.GetString(JWT_PUBLIC_KEY_FILE),
@@ -639,6 +657,28 @@ func GetConfig() *Config {
 			config.UnleashAppName = options.GetString(UNLEASH_APP_NAME)
 			config.UnleashEnvironment = options.GetString(UNLEASH_ENVIRONMENT)
 		}
+
+		if endpoint, found := clowder.GetV2DependencyEndpoint("sources-api", "svc"); found && endpoint.Uri != "" {
+			parsed, err := url.Parse(endpoint.Uri)
+			if err != nil {
+				panic(fmt.Sprintf("Clowder v2 sources-api/svc endpoint %q could not be parsed: %v", endpoint.Uri, err))
+			}
+			if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+				panic(fmt.Sprintf("Clowder v2 sources-api/svc endpoint %q is not an absolute http(s) URL", endpoint.Uri))
+			}
+
+			host := parsed.Hostname()
+			inCluster := strings.HasSuffix(host, ".svc") || strings.HasSuffix(host, ".svc.cluster.local")
+
+			config.SourcesBaseUrl = endpoint.Uri
+			if endpoint.CaCertificate != nil {
+				config.SourcesCACertPath = *endpoint.CaCertificate
+			}
+			config.SourcesRequiresServiceAuth = endpoint.Authenticated && !inCluster
+			fmt.Printf("Using Clowder v2 sources endpoint %s (requiresServiceAuth=%t)\n", config.SourcesBaseUrl, config.SourcesRequiresServiceAuth)
+		} else {
+			fmt.Printf("WARNING: Clowder did not provide a v2 sources-api/svc endpoint; Sources calls stay on the in-cluster URL %s\n", config.SourcesBaseUrl)
+		}
 	}
 
 	return config
@@ -646,4 +686,8 @@ func GetConfig() *Config {
 
 func buildUrlBasePath(pathPrefix string, appName string) string {
 	return fmt.Sprintf("/%s/%s", pathPrefix, appName)
+}
+
+func (c *Config) kesselAuthConfigured() bool {
+	return c.KesselAuthClientID != "" && c.KesselAuthClientSecret != "" && c.KesselAuthTokenURL != ""
 }
