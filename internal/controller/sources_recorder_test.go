@@ -50,7 +50,9 @@ func TestSourcesRequestSendsIdentityHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	if gotIdentity != "host-identity" {
 		t.Fatalf("identity header = %q", gotIdentity)
@@ -79,7 +81,9 @@ func TestSourcesRequestAddsBearerToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	if gotIdentity != "host-identity" {
 		t.Fatalf("identity header = %q", gotIdentity)

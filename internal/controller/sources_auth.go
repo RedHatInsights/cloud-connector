@@ -30,12 +30,12 @@ type clientCredentialsTokenProvider struct {
 
 func newClientCredentialsTokenProvider(clientID, clientSecret, tokenURL string) (*clientCredentialsTokenProvider, error) {
 	if clientID == "" || clientSecret == "" {
-		return nil, errors.New("Kessel client credentials are not configured")
+		return nil, errors.New("missing Kessel client credentials")
 	}
 
 	parsed, err := url.Parse(tokenURL)
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
-		return nil, errors.New("Kessel token URL is not configured")
+		return nil, errors.New("missing Kessel token URL")
 	}
 
 	return &clientCredentialsTokenProvider{
@@ -80,14 +80,17 @@ func (p *clientCredentialsTokenProvider) fetch(ctx context.Context) (string, tim
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("request Kessel access token: %w", err)
 	}
-	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", time.Time{}, fmt.Errorf("read Kessel token response: %w", err)
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	closeErr := resp.Body.Close()
+	if readErr != nil {
+		return "", time.Time{}, fmt.Errorf("read Kessel token response: %w", readErr)
+	}
+	if closeErr != nil {
+		return "", time.Time{}, fmt.Errorf("close Kessel token response: %w", closeErr)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", time.Time{}, fmt.Errorf("Kessel token endpoint returned HTTP %d", resp.StatusCode)
+		return "", time.Time{}, fmt.Errorf("token endpoint for Kessel returned HTTP %d", resp.StatusCode)
 	}
 
 	var payload struct {
@@ -98,7 +101,7 @@ func (p *clientCredentialsTokenProvider) fetch(ctx context.Context) (string, tim
 		return "", time.Time{}, fmt.Errorf("parse Kessel token response: %w", err)
 	}
 	if payload.AccessToken == "" {
-		return "", time.Time{}, errors.New("Kessel token response did not include an access token")
+		return "", time.Time{}, errors.New("token response from Kessel did not include an access token")
 	}
 
 	expiresIn := payload.ExpiresIn
