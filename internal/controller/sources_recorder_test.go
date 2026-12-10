@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -177,13 +179,50 @@ func TestNewSourcesRecorderRequiresCredentialsWhenAuthenticated(t *testing.T) {
 }
 
 func TestNewSourcesHTTPClientUsesCACertificate(t *testing.T) {
-	path := writeTestCA(t)
+	path, caCert, caKey := writeTestCA(t)
 	client, err := newSourcesHTTPClient(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if client.Transport == nil {
-		t.Fatal("expected a transport configured with the sources CA")
+
+	serverKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "127.0.0.1"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}, caCert, &serverKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.TLS = &tls.Config{
+		Certificates: []tls.Certificate{{
+			Certificate: [][]byte{serverDER},
+			PrivateKey:  serverKey,
+		}},
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	resp, err := client.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d", resp.StatusCode)
 	}
 }
 
@@ -193,7 +232,7 @@ func TestNewSourcesHTTPClientMissingCA(t *testing.T) {
 	}
 }
 
-func writeTestCA(t *testing.T) string {
+func writeTestCA(t *testing.T) (string, *x509.Certificate, *rsa.PrivateKey) {
 	t.Helper()
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -214,6 +253,10 @@ func writeTestCA(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	file, err := os.CreateTemp(t.TempDir(), "sources-ca-*.pem")
 	if err != nil {
@@ -225,5 +268,5 @@ func writeTestCA(t *testing.T) string {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return file.Name()
+	return file.Name(), cert, key
 }
