@@ -75,12 +75,8 @@ func createSaslMechanism(saslMechanismName string, username string, password str
 
 		return mechanism, nil
 	case "scram-sha-256":
-		mechanism, err := scram.Mechanism(scram.SHA256, username, password)
-		if err != nil {
-			return nil, fmt.Errorf("unable to create scram-sha-256 mechanism: %w", err)
-		}
-
-		return mechanism, nil
+		// Clowder sets Strimzi to SCRAM-SHA-512, and MSK SASL/SCRAM is SHA-512 only.
+		return nil, fmt.Errorf("sasl mechanism scram-sha-256 is not permitted; use scram-sha-512")
 	default:
 
 		return nil, fmt.Errorf("unable to configure sasl mechanism (%s)", saslMechanismName)
