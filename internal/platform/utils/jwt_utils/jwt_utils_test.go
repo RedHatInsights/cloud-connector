@@ -31,7 +31,7 @@ func fatal(err error) {
 func verifyToken(tokenString string, t *testing.T) *jwt.Token {
 
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-		if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok {
+		if token.Method == nil || token.Method.Alg() != "RS384" {
 			t.Fatalf("Unexpected signing method: %v", token.Header["alg"])
 		}
 		return verifyKey, nil
