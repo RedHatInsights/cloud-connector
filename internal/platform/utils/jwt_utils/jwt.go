@@ -28,7 +28,7 @@ const (
 )
 
 func createRsaToken(client string, group string, exp time.Time, signKey *rsa.PrivateKey) (string, error) {
-	t := jwt.New(jwt.GetSigningMethod("RS256"))
+	t := jwt.New(jwt.GetSigningMethod("RS384"))
 	t.Claims = &customClaims{
 		&jwt.StandardClaims{
 			ExpiresAt: exp.UTC().Unix(),
